@@ -152,11 +152,23 @@ export function CoordinatorDashboard() {
                               : "border-slate-200 dark:border-slate-800"
                           }`}
                         >
-                          <div className="flex justify-between font-bold">
+                          <div className="flex items-center justify-between font-bold">
                             <span>{rm.code}</span>
-                            <span>{rm.capacity} chỗ</span>
+                            <div className="flex items-center gap-1.5">
+                              {rm.score !== undefined && (
+                                <span className="rounded bg-[#315CF5]/10 px-1.5 py-0.5 text-[10px] font-bold text-[#315CF5]">
+                                  Score {rm.score}
+                                </span>
+                              )}
+                              <span>{rm.capacity} chỗ</span>
+                            </div>
                           </div>
                           <p className="text-slate-500">{rm.building}, {rm.floor}</p>
+                          {rm.matchReasons && rm.matchReasons.length > 0 && (
+                            <p className="mt-1 text-[10px] text-emerald-700 dark:text-emerald-300">
+                              {rm.matchReasons.join(" • ")}
+                            </p>
+                          )}
                         </button>
                       ))}
                     </div>
