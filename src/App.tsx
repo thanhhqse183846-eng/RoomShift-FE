@@ -1,8 +1,16 @@
 import { useEffect, useState } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MotionConfig } from "motion/react";
-import { Building2, LogOut, Moon, Sun } from "lucide-react";
+import {
+  Activity,
+  BarChart3,
+  Building2,
+  Calendar,
+  FileSpreadsheet,
+  LayoutDashboard,
+} from "lucide-react";
 import { apiFetch, getToken, setToken, type User } from "@/lib/api";
+import { AppShell, type NavItem } from "@/components/layout/AppShell";
 import { LoginPage } from "@/features/auth/LoginPage";
 import { LecturerDashboard } from "@/features/lecturer/LecturerDashboard";
 import { CoordinatorDashboard } from "@/features/coordinator/CoordinatorDashboard";
@@ -11,10 +19,30 @@ import { AdminDashboard } from "@/features/admin/AdminDashboard";
 
 const queryClient = new QueryClient();
 
-function AppShell() {
+function getNavForRole(role: User["role"]): NavItem[] {
+  switch (role) {
+    case "LECTURER":
+      return [{ id: "workspace", label: "Lịch giảng & Yêu cầu", icon: <Calendar className="h-4 w-4" /> }];
+    case "COORDINATOR":
+      return [{ id: "operations", label: "Điều phối phòng", icon: <LayoutDashboard className="h-4 w-4" /> }];
+    case "STUDENT":
+      return [{ id: "portal", label: "Lịch học & Bản đồ", icon: <Building2 className="h-4 w-4" /> }];
+    case "ADMIN":
+      return [
+        { id: "overview", label: "Tổng quan hệ thống", icon: <LayoutDashboard className="h-4 w-4" /> },
+        { id: "analytics", label: "Phân tích & Báo cáo", icon: <BarChart3 className="h-4 w-4" /> },
+        { id: "rooms", label: "Danh mục phòng", icon: <Building2 className="h-4 w-4" /> },
+        { id: "import", label: "Import CSV", icon: <FileSpreadsheet className="h-4 w-4" /> },
+        { id: "audit", label: "Audit Logs", icon: <Activity className="h-4 w-4" /> },
+      ];
+  }
+}
+
+function AppContent() {
   const [user, setUser] = useState<User | null>(null);
   const [checking, setChecking] = useState(true);
   const [dark, setDark] = useState(false);
+  const [activeNav, setActiveNav] = useState("overview");
 
   useEffect(() => {
     document.documentElement.classList.toggle("dark", dark);
@@ -26,66 +54,53 @@ function AppShell() {
       return;
     }
     apiFetch<User>("/auth/me")
-      .then(setUser)
+      .then((u) => {
+        setUser(u);
+        setActiveNav(getNavForRole(u.role)[0]?.id ?? "overview");
+      })
       .catch(() => setToken(null))
       .finally(() => setChecking(false));
   }, []);
 
   if (checking) {
-    return <div className="flex min-h-screen items-center justify-center text-sm text-slate-500">Đang kiểm tra phiên...</div>;
+    return (
+      <div className="flex min-h-screen items-center justify-center text-sm text-slate-500">
+        Đang kiểm tra phiên đăng nhập...
+      </div>
+    );
   }
 
   if (!user) {
-    return <LoginPage onLogin={setUser} />;
+    return (
+      <LoginPage
+        onLogin={(u) => {
+          setUser(u);
+          setActiveNav(getNavForRole(u.role)[0]?.id ?? "overview");
+        }}
+      />
+    );
   }
 
+  const navItems = getNavForRole(user.role);
+
   return (
-    <div className="min-h-screen bg-slate-50 dark:bg-slate-950">
-      <header className="sticky top-0 z-10 border-b border-slate-200/80 bg-white/90 backdrop-blur dark:border-slate-800 dark:bg-slate-900/90">
-        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-4 py-3">
-          <div className="flex items-center gap-2.5">
-            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-blue-600 text-white">
-              <Building2 className="h-5 w-5" aria-hidden="true" />
-            </div>
-            <div>
-              <h1 className="text-sm font-bold tracking-tight">RoomShift 2.0</h1>
-              <p className="text-xs text-slate-500 dark:text-slate-400">
-                {user.name} • <span className="font-semibold text-blue-600 dark:text-blue-400">{user.role}</span>
-              </p>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              aria-label={dark ? "Chuyển sang giao diện sáng" : "Chuyển sang giao diện tối"}
-              onClick={() => setDark((d) => !d)}
-              className="inline-flex min-h-10 min-w-10 items-center justify-center rounded-lg border border-slate-300 dark:border-slate-700"
-            >
-              {dark ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setToken(null);
-                setUser(null);
-              }}
-              className="inline-flex min-h-10 items-center gap-1.5 rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold dark:border-slate-700"
-            >
-              <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
-              Đăng xuất
-            </button>
-          </div>
-        </div>
-      </header>
-
-      <main className="mx-auto max-w-6xl px-4 py-6">
-        {user.role === "LECTURER" && <LecturerDashboard />}
-        {user.role === "COORDINATOR" && <CoordinatorDashboard />}
-        {user.role === "STUDENT" && <StudentDashboard />}
-        {user.role === "ADMIN" && <AdminDashboard />}
-      </main>
-    </div>
+    <AppShell
+      user={user}
+      navItems={navItems}
+      activeNav={activeNav}
+      onSelectNav={setActiveNav}
+      dark={dark}
+      onToggleDark={() => setDark((d) => !d)}
+      onLogout={() => {
+        setToken(null);
+        setUser(null);
+      }}
+    >
+      {user.role === "LECTURER" && <LecturerDashboard />}
+      {user.role === "COORDINATOR" && <CoordinatorDashboard />}
+      {user.role === "STUDENT" && <StudentDashboard />}
+      {user.role === "ADMIN" && <AdminDashboard activeTab={activeNav} />}
+    </AppShell>
   );
 }
 
@@ -93,7 +108,7 @@ export default function App() {
   return (
     <QueryClientProvider client={queryClient}>
       <MotionConfig reducedMotion="user">
-        <AppShell />
+        <AppContent />
       </MotionConfig>
     </QueryClientProvider>
   );

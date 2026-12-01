@@ -96,6 +96,56 @@ export interface EligibleRoomView {
   campusName: string;
   active: boolean;
   features: Array<{ code: string; label: string }>;
+  score?: number;
+  matchReasons?: string[];
+}
+
+export interface AnalyticsOverviewView {
+  totalRooms: number;
+  activeRooms: number;
+  totalSessions: number;
+  roomUtilizationRate: number;
+  totalRequests: number;
+  pendingRequests: number;
+  approvedRequests: number;
+  needsRevisionRequests: number;
+  avgProcessingMinutes: number;
+  outboxSent: number;
+  outboxPending: number;
+  outboxFailed: number;
+  campusStats: Array<{ campusId: string; campusName: string; roomCount: number; sessionCount: number }>;
+}
+
+export interface SemesterView {
+  id: string;
+  code: string;
+  name: string;
+  startDate: string;
+  endDate: string;
+  active: boolean;
+}
+
+export interface SubjectView {
+  id: string;
+  code: string;
+  name: string;
+  credits: number;
+}
+
+export interface CsvRoomImportPreviewResponse {
+  totalRows: number;
+  validRows: number;
+  invalidRows: number;
+  rows: Array<{
+    rowNumber: number;
+    code: string;
+    campusId: string;
+    building: string;
+    floor: string;
+    capacity: number;
+    valid: boolean;
+    error: string | null;
+  }>;
 }
 
 export interface NotificationView {
