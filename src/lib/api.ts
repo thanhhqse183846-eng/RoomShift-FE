@@ -66,6 +66,7 @@ export interface SessionView {
   openRequestStatus: string | null;
   changeCount: number;
   lastOldRoomCode: string | null;
+  requestDeadline: string;
 }
 
 export interface ChangeRequestView {
@@ -82,8 +83,11 @@ export interface ChangeRequestView {
   reason: string;
   studentCount: number;
   requiredFeatures: string[];
-  status: "PENDING" | "NEEDS_REVISION" | "APPROVED";
-  events: Array<{ id: string; actorName: string; action: string; comment: string; createdAt: string }>;
+  status: "PENDING" | "NEEDS_REVISION" | "APPROVED" | "CANCELLED";
+  claimedBy: string | null;
+  claimedByName: string | null;
+  claimedAt: string | null;
+  events: Array<{ id: string; actorName: string; action: string; comment: string; createdAt: string; fromStatus?: string | null; toStatus?: string | null }>;
   roomChange: { id: string; oldRoomCode: string; newRoomCode: string; appliedAt: string } | null;
 }
 
@@ -155,6 +159,7 @@ export interface NotificationView {
   message: string;
   createdAt: string;
   readAt: string | null;
+  requestId?: string | null;
 }
 
 export interface StudentSessionDetailView {

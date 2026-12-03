@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -10,6 +10,8 @@ import {
   type SessionView,
 } from "@/lib/api";
 import { BentoCard, StatusBadge } from "@/components/ui/bento";
+import { RequestNotifications } from "@/components/RequestNotifications";
+import { canCreateRequest, canWithdrawRequest, workflowTime } from "@/lib/request-workflow";
 
 const FEATURES = [
   { code: "PROJECTOR", label: "Máy chiếu" },
@@ -17,12 +19,18 @@ const FEATURES = [
   { code: "COMPUTER_LAB", label: "Phòng máy tính" },
 ];
 
-export function LecturerDashboard() {
+export function LecturerDashboard({ userId }: { userId: string }) {
   const qc = useQueryClient();
   const [selectedSession, setSelectedSession] = useState<SessionView | null>(null);
   const [detailReq, setDetailReq] = useState<ChangeRequestView | null>(null);
   const [reqFeatures, setReqFeatures] = useState<string[]>(["PROJECTOR"]);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [status, setStatus] = useState("");
+  const [now, setNow] = useState(Date.now());
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 30_000);
+    return () => window.clearInterval(timer);
+  }, []);
   const createDialogRef = useRef<HTMLDialogElement>(null);
   const detailDialogRef = useRef<HTMLDialogElement>(null);
 
@@ -32,8 +40,9 @@ export function LecturerDashboard() {
   });
 
   const requestsQuery = useQuery({
-    queryKey: ["lecturer", "requests"],
-    queryFn: () => apiFetch<ChangeRequestView[]>("/lecturer/requests"),
+    queryKey: ["lecturer", "requests", userId, status],
+    queryFn: () => apiFetch<ChangeRequestView[]>(`/lecturer/requests${status ? `?status=${status}` : ""}`),
+    refetchInterval: 10_000,
   });
 
   const form = useForm({
@@ -68,6 +77,24 @@ export function LecturerDashboard() {
     onError: (err) => setActionError(err instanceof Error ? err.message : "Cập nhật thất bại"),
   });
 
+  async function openRequest(id: string) {
+    const request = await apiFetch<ChangeRequestView>(`/lecturer/requests/${id}`);
+    setDetailReq(request);
+    setReqFeatures(request.requiredFeatures);
+    form.reset({ reason: request.reason, studentCount: request.studentCount, requiredFeatures: request.requiredFeatures });
+    setActionError(null);
+    detailDialogRef.current?.showModal();
+  }
+
+  const withdrawMutation = useMutation({
+    mutationFn: (id: string) => apiFetch<ChangeRequestView>(`/lecturer/requests/${id}/withdraw`, { method: "POST" }),
+    onSuccess: () => {
+      detailDialogRef.current?.close();
+      void qc.invalidateQueries({ queryKey: ["lecturer"] });
+    },
+    onError: (err) => setActionError(err instanceof Error ? err.message : "Không thể rút yêu cầu"),
+  });
+
   if (sessionsQuery.isLoading || requestsQuery.isLoading) {
     return <BentoCard>Đang tải lịch giảng dạy và yêu cầu...</BentoCard>;
   }
@@ -95,6 +122,7 @@ export function LecturerDashboard() {
 
   return (
     <div className="space-y-6">
+      <RequestNotifications userId={userId} onOpen={openRequest} />
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
         <BentoCard>
           <p className="text-xs font-medium text-slate-500">Buổi giảng phụ trách</p>
@@ -103,7 +131,7 @@ export function LecturerDashboard() {
         <BentoCard>
           <p className="text-xs font-medium text-slate-500">Yêu cầu đang xử lý</p>
           <p className="mt-1 text-2xl font-bold text-amber-600">
-            {requests.filter((r) => r.status !== "APPROVED").length}
+            {requests.filter((r) => canWithdrawRequest(r.status)).length}
           </p>
         </BentoCard>
         <BentoCard>
@@ -133,7 +161,7 @@ export function LecturerDashboard() {
                   </span>
                 </div>
                 <p className="mt-2 text-sm text-slate-600 dark:text-slate-300">
-                  {s.startTime.slice(0, 10)} • {s.startTime.slice(11, 16)}–{s.endTime.slice(11, 16)}
+                  {workflowTime(s.startTime)} – {workflowTime(s.endTime)}
                 </p>
                 <p className="text-xs text-slate-500">
                   {s.campusName} — {s.building}, {s.floor}
@@ -142,16 +170,7 @@ export function LecturerDashboard() {
               {s.openRequestId ? (
                 <button
                   type="button"
-                  onClick={() => {
-                    const found = requests.find((r) => r.id === s.openRequestId);
-                    if (found) {
-                      setDetailReq(found);
-                      setReqFeatures(found.requiredFeatures);
-                      form.reset({ reason: found.reason, studentCount: found.studentCount, requiredFeatures: found.requiredFeatures });
-                      setActionError(null);
-                      detailDialogRef.current?.showModal();
-                    }
-                  }}
+                  onClick={() => { void openRequest(s.openRequestId!).catch((err: unknown) => setActionError(err instanceof Error ? err.message : "Không thể mở yêu cầu")); }}
                   className="inline-flex min-h-10 w-full items-center justify-center gap-2 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-900 dark:border-amber-700 dark:bg-amber-950/50 dark:text-amber-200"
                 >
                   <FileEdit className="h-4 w-4" /> Đang mở ({s.openRequestStatus}) — Chi tiết
@@ -159,6 +178,7 @@ export function LecturerDashboard() {
               ) : (
                 <button
                   type="button"
+                  disabled={!canCreateRequest(s, now)}
                   onClick={() => {
                     setSelectedSession(s);
                     setReqFeatures(["PROJECTOR"]);
@@ -166,11 +186,12 @@ export function LecturerDashboard() {
                     setActionError(null);
                     createDialogRef.current?.showModal();
                   }}
-                  className="inline-flex min-h-10 w-full items-center justify-center gap-2 rounded-lg bg-blue-600 px-3 py-2 text-xs font-semibold text-white hover:bg-blue-700"
+                  className="inline-flex min-h-10 w-full items-center justify-center gap-2 rounded-lg bg-blue-600 px-3 py-2 text-xs font-semibold text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50"
                 >
-                  <Plus className="h-4 w-4" /> Gửi yêu cầu đổi phòng
+                  <Plus className="h-4 w-4" /> {canCreateRequest(s, now) ? "Gửi yêu cầu đổi phòng" : "Đã hết hạn gửi yêu cầu"}
                 </button>
               )}
+              <p className="mt-2 text-xs text-slate-500">Hạn gửi: {workflowTime(s.requestDeadline)}</p>
             </BentoCard>
           ))}
         </div>
@@ -178,6 +199,15 @@ export function LecturerDashboard() {
 
       <section className="space-y-3">
         <h2 className="text-lg font-bold">Yêu cầu đã gửi</h2>
+        <label className="block text-sm">Trạng thái yêu cầu
+          <select value={status} onChange={(e) => setStatus(e.target.value)} className="ml-2 rounded-lg border bg-transparent p-2 dark:border-slate-700">
+            <option value="">Tất cả</option>
+            <option value="PENDING">Đang chờ</option>
+            <option value="NEEDS_REVISION">Cần bổ sung</option>
+            <option value="APPROVED">Đã duyệt</option>
+            <option value="CANCELLED">Đã rút</option>
+          </select>
+        </label>
         {requests.length === 0 ? (
           <BentoCard className="text-center text-sm text-slate-500">Chưa có yêu cầu nào.</BentoCard>
         ) : (
@@ -196,13 +226,7 @@ export function LecturerDashboard() {
                 </div>
                 <button
                   type="button"
-                  onClick={() => {
-                    setDetailReq(r);
-                    setReqFeatures(r.requiredFeatures);
-                    form.reset({ reason: r.reason, studentCount: r.studentCount, requiredFeatures: r.requiredFeatures });
-                    setActionError(null);
-                    detailDialogRef.current?.showModal();
-                  }}
+                  onClick={() => { void openRequest(r.id).catch((err: unknown) => setActionError(err instanceof Error ? err.message : "Không thể mở yêu cầu")); }}
                   className="min-h-10 shrink-0 rounded-lg border border-slate-300 px-4 py-2 text-xs font-semibold dark:border-slate-700"
                 >
                   Chi tiết / Bổ sung
@@ -277,7 +301,8 @@ export function LecturerDashboard() {
             <div className="space-y-1.5 rounded-lg bg-slate-50 p-3 text-xs dark:bg-slate-800/60">
               {detailReq.events.map((ev) => (
                 <p key={ev.id}>
-                  <strong>{ev.actorName}</strong> ({ev.action}): {ev.comment}
+                  <time dateTime={ev.createdAt}>{workflowTime(ev.createdAt)}</time> — <strong>{ev.actorName}</strong> ({ev.action}): {ev.comment}
+                  {ev.toStatus && <span> · {ev.fromStatus ? `${ev.fromStatus} → ` : ""}{ev.toStatus}</span>}
                 </p>
               ))}
             </div>
@@ -297,10 +322,20 @@ export function LecturerDashboard() {
                 <textarea id="r-reason" rows={2} {...form.register("reason")} className="w-full rounded-lg border border-slate-300 bg-transparent px-3 py-2 text-sm dark:border-slate-700" />
                 <label htmlFor="r-count" className="block text-xs font-semibold">Cập nhật sĩ số</label>
                 <input id="r-count" type="number" {...form.register("studentCount")} className="min-h-10 w-full rounded-lg border border-slate-300 bg-transparent px-3 py-2 text-sm dark:border-slate-700" />
+                {form.formState.errors.reason && <p className="text-xs text-rose-500">{form.formState.errors.reason.message}</p>}
+                {form.formState.errors.studentCount && <p className="text-xs text-rose-500">{form.formState.errors.studentCount.message}</p>}
+                <fieldset className="flex flex-wrap gap-3">
+                  <legend className="text-xs font-semibold">Cập nhật thiết bị bắt buộc</legend>
+                  {FEATURES.map((feature) => (
+                    <label key={feature.code} className="text-xs">
+                      <input type="checkbox" checked={reqFeatures.includes(feature.code)} onChange={() => setReqFeatures((current) => current.includes(feature.code) ? current.filter((code) => code !== feature.code) : [...current, feature.code])} /> {feature.label}
+                    </label>
+                  ))}
+                </fieldset>
                 {actionError && <p role="alert" className="text-xs text-rose-500">{actionError}</p>}
                 <div className="flex justify-end gap-2">
                   <button type="button" onClick={() => detailDialogRef.current?.close()} className="min-h-10 rounded-lg border px-4 py-2 text-xs font-semibold dark:border-slate-700">Đóng</button>
-                  <button type="submit" disabled={resubmitMutation.isPending} className="min-h-10 rounded-lg bg-blue-600 px-4 py-2 text-xs font-semibold text-white">Gửi lại</button>
+                  <button type="submit" disabled={resubmitMutation.isPending || withdrawMutation.isPending} className="min-h-10 rounded-lg bg-blue-600 px-4 py-2 text-xs font-semibold text-white">Gửi lại</button>
                 </div>
               </form>
             ) : (
@@ -308,9 +343,15 @@ export function LecturerDashboard() {
                 <button type="button" onClick={() => detailDialogRef.current?.close()} className="min-h-10 rounded-lg border px-4 py-2 text-xs font-semibold dark:border-slate-700">Đóng</button>
               </div>
             )}
+            {canWithdrawRequest(detailReq.status) && (
+              <button type="button" disabled={withdrawMutation.isPending || resubmitMutation.isPending} onClick={() => { if (window.confirm("Rút yêu cầu đổi phòng này?")) withdrawMutation.mutate(detailReq.id); }} className="min-h-10 rounded-lg border border-rose-300 px-4 text-xs font-semibold text-rose-700 disabled:opacity-50">
+                {withdrawMutation.isPending ? "Đang rút yêu cầu..." : "Rút yêu cầu"}
+              </button>
+            )}
           </div>
         )}
       </dialog>
+      {actionError && <p role="alert" className="text-sm text-rose-600">{actionError}</p>}
     </div>
   );
 }

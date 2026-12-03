@@ -3,11 +3,14 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { CheckCircle2, Filter, MessageSquareWarning } from "lucide-react";
 import { apiFetch, type ChangeRequestView, type EligibleRoomView } from "@/lib/api";
 import { BentoCard, StatusBadge } from "@/components/ui/bento";
+import { RequestNotifications } from "@/components/RequestNotifications";
+import { canProcessRequest, canWithdrawRequest, workflowTime } from "@/lib/request-workflow";
 
-export function CoordinatorDashboard() {
+export function CoordinatorDashboard({ userId }: { userId: string }) {
   const qc = useQueryClient();
   const [date, setDate] = useState("");
   const [status, setStatus] = useState("");
+  const [campusId, setCampusId] = useState("");
   const [activeReq, setActiveReq] = useState<ChangeRequestView | null>(null);
   const [selectedRoom, setSelectedRoom] = useState<EligibleRoomView | null>(null);
   const [revisionComment, setRevisionComment] = useState("");
@@ -15,18 +18,56 @@ export function CoordinatorDashboard() {
   const dialogRef = useRef<HTMLDialogElement>(null);
 
   const requestsQuery = useQuery({
-    queryKey: ["coordinator", "requests", date, status],
+    queryKey: ["coordinator", "requests", userId, date, status, campusId],
     queryFn: () => {
       const params = new URLSearchParams();
       if (date) params.set("date", date);
       if (status) params.set("status", status);
+      if (campusId) params.set("campusId", campusId);
       return apiFetch<ChangeRequestView[]>(`/coordinator/requests?${params.toString()}`);
+    },
+    refetchInterval: 10_000,
+  });
+
+  const campusesQuery = useQuery({
+    queryKey: ["coordinator", "campuses"],
+    queryFn: () => apiFetch<Array<{ id: string; name: string }>>("/coordinator/campuses"),
+  });
+  const detailQuery = useQuery({
+    queryKey: ["coordinator", "request", activeReq?.id],
+    queryFn: () => apiFetch<ChangeRequestView>(`/coordinator/requests/${activeReq!.id}`),
+    enabled: Boolean(activeReq),
+    refetchInterval: 5_000,
+  });
+  const detail = detailQuery.data ?? activeReq;
+
+  async function openRequest(id: string) {
+    const request = await apiFetch<ChangeRequestView>(`/coordinator/requests/${id}`);
+    qc.setQueryData(["coordinator", "request", id], request);
+    setActiveReq(request);
+    setSelectedRoom(null);
+    setRevisionComment("");
+    setActionError(null);
+    dialogRef.current?.showModal();
+  }
+
+  const claimMutation = useMutation({
+    mutationFn: ({ id, action }: { id: string; action: "claim" | "release" }) =>
+      apiFetch<ChangeRequestView>(`/coordinator/requests/${id}/${action}`, { method: "POST" }),
+    onSuccess: (request) => {
+      setActiveReq(request);
+      qc.setQueryData(["coordinator", "request", request.id], request);
+      void qc.invalidateQueries({ queryKey: ["coordinator"] });
+    },
+    onError: (error) => {
+      setActionError(error instanceof Error ? error.message : "Không thể cập nhật người xử lý");
+      void qc.invalidateQueries({ queryKey: ["coordinator"] });
     },
   });
 
   const roomsQuery = useQuery({
     queryKey: ["coordinator", "rooms", activeReq?.id],
-    enabled: Boolean(activeReq && activeReq.status === "PENDING"),
+    enabled: Boolean(detail && canProcessRequest(detail, userId)),
     queryFn: () => apiFetch<EligibleRoomView[]>(`/coordinator/requests/${activeReq!.id}/eligible-rooms`),
   });
 
@@ -43,6 +84,7 @@ export function CoordinatorDashboard() {
     onError: (err) => {
       setActionError(err instanceof Error ? err.message : "Duyệt thất bại");
       void roomsQuery.refetch();
+      void qc.invalidateQueries({ queryKey: ["coordinator"] });
     },
   });
 
@@ -63,12 +105,21 @@ export function CoordinatorDashboard() {
 
   return (
     <div className="space-y-6">
+      <RequestNotifications userId={userId} onOpen={openRequest} />
       <BentoCard>
         <div className="mb-3 flex items-center gap-2 text-sm font-bold">
           <Filter className="h-4 w-4 text-blue-600" aria-hidden="true" />
           Bộ lọc điều phối
         </div>
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+          <div>
+            <label htmlFor="coord-campus" className="mb-1 block text-xs font-medium text-slate-500">Cơ sở</label>
+            <select id="coord-campus" value={campusId} onChange={(e) => setCampusId(e.target.value)} className="min-h-10 w-full rounded-lg border border-slate-300 bg-transparent px-3 dark:border-slate-700">
+              <option value="">Tất cả cơ sở</option>
+              {(campusesQuery.data ?? []).map((campus) => <option key={campus.id} value={campus.id}>{campus.name}</option>)}
+            </select>
+            {campusesQuery.isError && <button type="button" onClick={() => { void campusesQuery.refetch(); }} className="text-xs text-rose-600">Tải lại danh sách cơ sở</button>}
+          </div>
           <div>
             <label htmlFor="coord-date" className="mb-1 block text-xs font-medium text-slate-500">Ngày học</label>
             <input id="coord-date" type="date" value={date} onChange={(e) => setDate(e.target.value)} className="min-h-10 w-full rounded-lg border border-slate-300 bg-transparent px-3 py-1.5 text-sm dark:border-slate-700" />
@@ -80,6 +131,7 @@ export function CoordinatorDashboard() {
               <option value="PENDING">PENDING</option>
               <option value="NEEDS_REVISION">NEEDS_REVISION</option>
               <option value="APPROVED">APPROVED</option>
+              <option value="CANCELLED">Đã rút</option>
             </select>
           </div>
         </div>
@@ -87,6 +139,8 @@ export function CoordinatorDashboard() {
 
       {requestsQuery.isLoading ? (
         <BentoCard>Đang tải danh sách yêu cầu...</BentoCard>
+      ) : requestsQuery.isError ? (
+        <BentoCard><p role="alert" className="text-sm text-rose-600">Không thể tải yêu cầu.</p><button type="button" onClick={() => { void requestsQuery.refetch(); }} className="min-h-10 text-sm text-blue-600">Thử lại</button></BentoCard>
       ) : requests.length === 0 ? (
         <BentoCard className="text-center text-sm text-slate-500">Không có yêu cầu phù hợp.</BentoCard>
       ) : (
@@ -99,19 +153,14 @@ export function CoordinatorDashboard() {
                   <StatusBadge status={r.status} />
                 </div>
                 <p className="text-sm">{r.reason}</p>
+                {r.claimedByName && <p className="text-xs font-semibold text-blue-600">{canWithdrawRequest(r.status) ? "Đang xử lý bởi" : "Người xử lý"} {r.claimedByName}</p>}
                 <p className="text-xs text-slate-500">
-                  {r.campusName} • {r.startTime.slice(0, 10)} ({r.startTime.slice(11, 16)}–{r.endTime.slice(11, 16)}) • Phòng: <strong>{r.currentRoomCode}</strong> • Sĩ số: <strong>{r.studentCount}</strong>
+                  {r.campusName} • {workflowTime(r.startTime)} – {workflowTime(r.endTime)} • Phòng: <strong>{r.currentRoomCode}</strong> • Sĩ số: <strong>{r.studentCount}</strong>
                 </p>
               </div>
               <button
                 type="button"
-                onClick={() => {
-                  setActiveReq(r);
-                  setSelectedRoom(null);
-                  setRevisionComment("");
-                  setActionError(null);
-                  dialogRef.current?.showModal();
-                }}
+                onClick={() => { void openRequest(r.id).catch((error: unknown) => setActionError(error instanceof Error ? error.message : "Không thể mở yêu cầu")); }}
                 className="min-h-10 shrink-0 rounded-lg bg-blue-600 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-700"
               >
                 Xem & Xử lý
@@ -122,14 +171,33 @@ export function CoordinatorDashboard() {
       )}
 
       <dialog ref={dialogRef} aria-labelledby="coord-modal-title" className="m-auto w-[calc(100%-2rem)] max-w-2xl rounded-2xl border border-slate-200 bg-white p-6 shadow-xl dark:border-slate-800 dark:bg-slate-900 dark:text-slate-100">
-        {activeReq && (
+        {detail && (
           <div className="space-y-4">
             <div className="flex items-start justify-between gap-2">
-              <h1 id="coord-modal-title" className="text-lg font-bold">Xử lý yêu cầu — {activeReq.classCode}</h1>
-              <StatusBadge status={activeReq.status} />
+              <h1 id="coord-modal-title" className="text-lg font-bold">Xử lý yêu cầu — {detail.classCode}</h1>
+              <StatusBadge status={detail.status} />
             </div>
 
-            {activeReq.status === "PENDING" && (
+            <div className="space-y-1 rounded-lg bg-slate-50 p-3 text-sm dark:bg-slate-800">
+              <p>Giảng viên: {detail.requesterName} · {detail.campusName}</p>
+              <p>Buổi học: {workflowTime(detail.startTime)} – {workflowTime(detail.endTime)}</p>
+              <p>Phòng hiện tại: {detail.currentRoomCode} · Sĩ số: {detail.studentCount}</p>
+              <p>Lý do: {detail.reason}</p>
+              <p>Thiết bị: {detail.requiredFeatures.join(", ") || "Không có yêu cầu bắt buộc"}</p>
+              <p className="font-semibold">{detail.claimedByName ? `${canWithdrawRequest(detail.status) ? "Đang xử lý bởi" : "Người xử lý"} ${detail.claimedByName}` : "Chưa có người nhận xử lý"}</p>
+              {canWithdrawRequest(detail.status) && (!detail.claimedBy || detail.claimedBy === userId) && (
+                <button type="button" disabled={claimMutation.isPending || approveMutation.isPending || revisionMutation.isPending} onClick={() => claimMutation.mutate({ id: detail.id, action: detail.claimedBy ? "release" : "claim" })} className="min-h-10 rounded-lg border border-blue-300 px-3 font-semibold text-blue-600 disabled:opacity-50">
+                  {detail.claimedBy ? "Trả lại yêu cầu" : "Nhận xử lý"}
+                </button>
+              )}
+            </div>
+            <section className="space-y-2 text-xs">
+              <h2 className="font-bold">Lịch sử xử lý</h2>
+              {detail.events.map((event) => <p key={event.id}><time dateTime={event.createdAt}>{workflowTime(event.createdAt)}</time> — <strong>{event.actorName}</strong> ({event.action}): {event.comment}{event.toStatus && ` · ${event.fromStatus ? `${event.fromStatus} → ` : ""}${event.toStatus}`}</p>)}
+            </section>
+            {detailQuery.isError && <p role="alert" className="text-xs text-rose-600">Không thể làm mới chi tiết yêu cầu.</p>}
+
+            {canProcessRequest(detail, userId) && (
               <>
                 <div className="space-y-2">
                   <h2 className="text-sm font-bold">Phòng trống phù hợp</h2>
@@ -178,12 +246,12 @@ export function CoordinatorDashboard() {
                 {selectedRoom && (
                   <div className="rounded-xl border border-emerald-300 bg-emerald-50 p-3 text-xs dark:border-emerald-800 dark:bg-emerald-950/40">
                     <p className="font-bold">
-                      Xác nhận đổi {activeReq.classCode} từ {activeReq.currentRoomCode} → {selectedRoom.code}
+                      Xác nhận đổi {detail.classCode} từ {detail.currentRoomCode} → {selectedRoom.code}
                     </p>
                     <button
                       type="button"
-                      disabled={approveMutation.isPending}
-                      onClick={() => approveMutation.mutate({ requestId: activeReq.id, targetRoomId: selectedRoom.id })}
+                      disabled={approveMutation.isPending || claimMutation.isPending}
+                      onClick={() => approveMutation.mutate({ requestId: detail.id, targetRoomId: selectedRoom.id })}
                       className="mt-2 inline-flex min-h-10 items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 font-semibold text-white"
                     >
                       <CheckCircle2 className="h-4 w-4" /> Xác nhận duyệt
@@ -203,8 +271,8 @@ export function CoordinatorDashboard() {
                     />
                     <button
                       type="button"
-                      disabled={revisionMutation.isPending || revisionComment.trim().length < 3}
-                      onClick={() => revisionMutation.mutate({ requestId: activeReq.id, comment: revisionComment })}
+                      disabled={revisionMutation.isPending || claimMutation.isPending || revisionComment.trim().length < 3}
+                      onClick={() => revisionMutation.mutate({ requestId: detail.id, comment: revisionComment })}
                       className="inline-flex min-h-10 items-center justify-center gap-1.5 rounded-lg bg-rose-600 px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-50"
                     >
                       <MessageSquareWarning className="h-4 w-4" /> Yêu cầu bổ sung

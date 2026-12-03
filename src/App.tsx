@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MotionConfig } from "motion/react";
 import {
@@ -12,10 +12,10 @@ import {
 import { apiFetch, getToken, setToken, type User } from "@/lib/api";
 import { AppShell, type NavItem } from "@/components/layout/AppShell";
 import { LoginPage } from "@/features/auth/LoginPage";
-import { LecturerDashboard } from "@/features/lecturer/LecturerDashboard";
-import { CoordinatorDashboard } from "@/features/coordinator/CoordinatorDashboard";
-import { StudentDashboard } from "@/features/student/StudentDashboard";
-import { AdminDashboard } from "@/features/admin/AdminDashboard";
+const LecturerDashboard = lazy(() => import("@/features/lecturer/LecturerDashboard").then((module) => ({ default: module.LecturerDashboard })));
+const CoordinatorDashboard = lazy(() => import("@/features/coordinator/CoordinatorDashboard").then((module) => ({ default: module.CoordinatorDashboard })));
+const StudentDashboard = lazy(() => import("@/features/student/StudentDashboard").then((module) => ({ default: module.StudentDashboard })));
+const AdminDashboard = lazy(() => import("@/features/admin/AdminDashboard").then((module) => ({ default: module.AdminDashboard })));
 
 const queryClient = new QueryClient();
 
@@ -92,14 +92,17 @@ function AppContent() {
       dark={dark}
       onToggleDark={() => setDark((d) => !d)}
       onLogout={() => {
+        queryClient.clear();
         setToken(null);
         setUser(null);
       }}
     >
-      {user.role === "LECTURER" && <LecturerDashboard />}
-      {user.role === "COORDINATOR" && <CoordinatorDashboard />}
-      {user.role === "STUDENT" && <StudentDashboard />}
-      {user.role === "ADMIN" && <AdminDashboard activeTab={activeNav} />}
+      <Suspense fallback={<p role="status" className="p-5 text-sm text-slate-500">Đang tải giao diện...</p>}>
+        {user.role === "LECTURER" && <LecturerDashboard userId={user.id} />}
+        {user.role === "COORDINATOR" && <CoordinatorDashboard userId={user.id} />}
+        {user.role === "STUDENT" && <StudentDashboard />}
+        {user.role === "ADMIN" && <AdminDashboard activeTab={activeNav} />}
+      </Suspense>
     </AppShell>
   );
 }
