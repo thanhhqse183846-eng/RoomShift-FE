@@ -41,6 +41,11 @@ const STATUS_CFG = {
     cls: "border-emerald-300 bg-emerald-50 text-emerald-900 dark:border-emerald-700/60 dark:bg-emerald-950/60 dark:text-emerald-200",
     Icon: CheckCircle2,
   },
+  CANCELLED: {
+    label: "Đã rút (CANCELLED)",
+    cls: "border-slate-300 bg-slate-100 text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200",
+    Icon: AlertTriangle,
+  },
 } as const;
 
 export function StatusBadge({ status }: { status: keyof typeof STATUS_CFG | string }) {
